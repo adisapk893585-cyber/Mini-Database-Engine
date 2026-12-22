@@ -1,270 +1,91 @@
 # Mini Database Engine
 
-![C++](https://img.shields.io/badge/C%2B%2B-17-blue)
-![STL](https://img.shields.io/badge/STL-Used-green)
-![OOP](https://img.shields.io/badge/OOP-Design-orange)
-![Status](https://img.shields.io/badge/Status-Completed-success)
+![tests](https://github.com/adisapk893585-cyber/Mini-Database-Engine/actions/workflows/test.yml/badge.svg)
 
-A lightweight SQL-like in-memory database engine built entirely in **C++17** using **Object-Oriented Programming** and the **Standard Template Library (STL)**. The project supports basic database operations such as creating tables, inserting records, querying data, updating rows, deleting records, sorting results, and limiting output through a custom SQL parser.
+A small SQL database in C++17, using only the standard library.
 
----
+- **B+ tree index** on the primary key, about 5,000x faster than a full scan at 1 million rows
+- **Crash safety:** a change is on disk before it is confirmed
+- **Real parser:** hand-written lexer and recursive descent, with clear error messages
+- **`EXPLAIN`** shows whether a query uses the index
 
-## Key Highlights
-
-- Custom SQL parser implemented from scratch.
-- Supports complete CRUD operations.
-- Modular parser architecture using helper functions.
-- Numeric-aware ORDER BY implementation.
-- SQL-like syntax with robust whitespace handling.
-- Built using only C++17 and the STL.
-
----
-
-## Features
-
-- Create tables with custom columns
-- Insert records into tables
-- Display all records using `SELECT *`
-- Filter records using `WHERE`
-- Update records using `UPDATE ... WHERE`
-- Delete records using `DELETE ... WHERE`
-- Display all available tables using `SHOW TABLES`
-- Sort records using `ORDER BY`
-- Support for ascending and descending sorting
-- Limit query results using `LIMIT`
-- Numeric-aware sorting for integer values
-- SQL-like command parser
-- Modular parser design using helper functions
-- Robust whitespace handling using `trim()`
-
----
-
-## Supported Queries
-
-### Create Table
-
-```sql
-CREATE TABLE students(id,name,age);
-```
-
-### Insert Records
-
-```sql
-INSERT INTO students VALUES(1,Aditya,20);
-INSERT INTO students VALUES(2,Rahul,19);
-```
-
-### Select All
-
-```sql
-SELECT * FROM students;
-```
-
-### Select with WHERE
-
-```sql
-SELECT * FROM students WHERE id=2;
-```
-
-### Update
-
-```sql
-UPDATE students SET age=21 WHERE id=2;
-```
-
-### Delete
-
-```sql
-DELETE FROM students WHERE id=2;
-```
-
-### Order By
-
-```sql
-SELECT * FROM students ORDER BY age;
-```
-
-```sql
-SELECT * FROM students ORDER BY age DESC;
-```
-
-### Limit
-
-```sql
-SELECT * FROM students LIMIT 3;
-```
-
-### Order By + Limit
-
-```sql
-SELECT * FROM students ORDER BY age LIMIT 2;
-```
-
-```sql
-SELECT * FROM students ORDER BY age DESC LIMIT 2;
-```
-
-### Show Tables
-
-```sql
-SHOW TABLES
-```
-
----
-
-# Project Structure
-
-```
-MiniDB
-│
-├── src
-│   ├── main.cpp
-│   ├── Parser.cpp
-│   ├── Parser.h
-│   ├── Database.cpp
-│   ├── Database.h
-│   ├── Table.cpp
-│   ├── Table.h
-│   ├── Utils.cpp
-│   └── Utils.h
-│
-├── assets/
-|   ├── create_insert_select.png
-|   ├── update_delete.png
-|   ├── order_by_limit.png
-|   ├── show_tables.png
-|   └── error_handling.png
-│
-│
-├── README.md
-│
-└── .gitignore
-```
-
----
-
-## Technologies Used
-
-- C++17
-- Standard Template Library (STL)
-- Object-Oriented Programming (OOP)
-- `vector`
-- `unordered_map`
-- `stringstream`
-- `algorithm`
-- `sort`
-- Custom SQL Parser
-
----
-
-## Build
-
-Compile the project:
+## Build and run
 
 ```bash
-g++ -std=c++17 src/*.cpp -o MiniDB
+g++ -std=c++17 -O2 src/*.cpp -o MiniDB
+./MiniDB school.db      # saved in school.db
+./MiniDB                # in memory only
 ```
 
-Run:
-
-```bash
-./MiniDB
-```
-
----
+With `make` and Python 3 on Linux, macOS or WSL: `make test`, `make bench`.
 
 ## Example
 
-### Input
-
 ```sql
-CREATE TABLE students(id,name,age);
-
-INSERT INTO students VALUES(10,Aditya,20);
-INSERT INTO students VALUES(2,Rahul,19);
-INSERT INTO students VALUES(100,Aman,18);
-
-SELECT * FROM students ORDER BY age DESC LIMIT 2;
+CREATE TABLE students(id PRIMARY KEY, name, age);
+INSERT INTO students VALUES(10, 'Kumar, Aditya', 20);
+INSERT INTO students VALUES(2, Rahul, 19);
+INSERT INTO students VALUES(100, Aman, 18);
+SELECT name, age FROM students WHERE id >= 5 AND age > 18 ORDER BY age DESC LIMIT 5;
+EXPLAIN SELECT * FROM students WHERE id >= 5 AND age > 18;
 ```
 
-### Output
+The last query prints `Index scan on id from 5`.
+
+## Supported queries
+
+| Query | Syntax |
+|---|---|
+| Create | `CREATE TABLE name(column [PRIMARY KEY], ...)` |
+| Insert | `INSERT INTO name VALUES(value, ...)` |
+| Select | `SELECT * or columns FROM name [WHERE conditions] [ORDER BY column [ASC or DESC]] [LIMIT n]` |
+| Update | `UPDATE name SET column = value WHERE conditions` |
+| Delete | `DELETE FROM name WHERE conditions` |
+| Show the plan | `EXPLAIN SELECT ...` |
+| List tables | `SHOW TABLES` |
+
+- Conditions are comparisons (`=`, `!=`, `<`, `<=`, `>`, `>=`) joined by `AND`
+- Keywords work in any case; table and column names are case-sensitive
+- Text with spaces or punctuation needs single quotes; write `''` for a quote inside text
+
+## Design
 
 ```
-id      name      age
-
-10      Aditya    20
-2       Rahul     19
+query -> Lexer -> tokens -> Parser -> Statement -> Database -> Table <-> B+ tree
+                                                      |
+                                                   Storage (log file)
 ```
 
-# Screenshots
+**Index.** Every entry is in a leaf, and leaves are linked, so ranges are read in order. The index only narrows which rows are read. Every condition is still checked, so using it cannot change an answer.
 
-## Create Table, Insert & Select
+**Storage.** The file is a log of the queries that changed data, each with a checksum. Opening the database replays it. A record cut short by a crash is dropped, and it was never confirmed. When the log doubles in size it is rewritten as the current contents, in a new file that then replaces the old one.
 
-![Create, Insert & Select](assets/create_insert_select.png)
+## Benchmark
 
----
+Average time to find one row by key, including parsing. Measured on a 2.3 GHz Xeon cloud VM.
 
-## Update & Delete Operations
+| Rows | Full scan | Index | Speedup |
+|---:|---:|---:|---:|
+| 1,000 | 11 µs | 1.2 µs | 10x |
+| 10,000 | 113 µs | 1.2 µs | 90x |
+| 100,000 | 1,277 µs | 1.7 µs | 770x |
+| 1,000,000 | 15,571 µs | 3.0 µs | 5,143x |
 
-![Update & Delete](assets/update_delete.png)
+## Tests
 
----
+- B+ tree against `std::map`: 220,000 random operations, with the tree's rules checked throughout
+- 30,000 random queries on a table with an index and one without: answers must match
+- The log cut at every possible byte: it must always open in a valid earlier state
+- The program killed 20 times while inserting: no confirmed row may be lost
+- Everything except the kill test runs under AddressSanitizer and UBSan
 
-## ORDER BY & LIMIT
+## Limits
 
-![ORDER BY & LIMIT](assets/order_by_limit.png)
-
----
-
-## Show Tables
-
-![Show Tables](assets/show_tables.png)
-
----
-
-## Error Handling
-
-![Error Handling](assets/error_handling.png)
-
-
----
-
-## Concepts Used
-
-- Object-Oriented Design
-- SQL Parsing
-- String Processing
-- Data Structures
-- STL Algorithms
-- Sorting
-- Searching
-- Command Parsing
-- Modular Software Design
-
----
-
-## Future Improvements
-
-- Persistent storage using CSV files
-- Hash-based indexing for faster searches
-- Multiple WHERE conditions
-- Aggregate functions (COUNT, MIN, MAX, AVG)
-- ORDER BY multiple columns
-- JOIN operations
-- Transaction support
-
----
-
-## Performance
-
-- Fast in-memory query execution.
-- Efficient sorting using the C++ Standard Library.
-- Optimized parsing with modular helper functions.
-- Lightweight design suitable for small-to-medium datasets.
-
----
+- One user at a time; do not open the same file twice
+- All data must fit in memory
+- No `JOIN`, `OR`, aggregates, column types or multi-query transactions
+- Every saved change waits for the disk, so large imports are slow
 
 ## Author
 
-**Aditya Kumar**
-
+**Aditya Kumar**, IIT Kharagpur

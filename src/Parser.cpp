@@ -1,490 +1,267 @@
 #include "Parser.h"
+
+#include <stdexcept>
+
 #include "Utils.h"
-#include <sstream>
-#include <vector>
 
-void Parser::run()
+using namespace std;
+
+Parser::Parser(const string& query) : tokens(tokenize(query))
 {
-    string query;
-
-    while (true)
-    {
-        cout << "MiniDB > ";
-
-        getline(cin, query);
-
-        if(query == "EXIT")
-            break;
-
-        execute(query);
-    }
 }
 
-
-void Parser::execute(const string& query)
+Statement Parser::parse()
 {
-    if(query.find("CREATE TABLE") == 0)
+    Statement statement;
+
+    if(acceptKeyword("CREATE"))
+        statement = parseCreate();
+    else if(acceptKeyword("INSERT"))
+        statement = parseInsert();
+    else if(acceptKeyword("SELECT"))
+        statement = parseSelect();
+    else if(acceptKeyword("EXPLAIN"))
     {
-        parseCreate(query);
+        expectKeyword("SELECT");
+        SelectStatement select = parseSelect();
+        select.explain = true;
+        statement = select;
     }
-    else if(query.find("INSERT INTO") == 0)
+    else if(acceptKeyword("UPDATE"))
+        statement = parseUpdate();
+    else if(acceptKeyword("DELETE"))
+        statement = parseDelete();
+    else if(acceptKeyword("SHOW"))
     {
-        parseInsert(query);
-    }
-    else if(query.find("SELECT") == 0)
-    {
-        parseSelect(query);
-    }
-    else if(query.find("UPDATE") == 0)
-    {
-        parseUpdate(query);
-    }
-    else if(query.find("DELETE") == 0)
-    {
-        parseDelete(query);
-    }
-    else if(query == "SHOW TABLES")
-    {
-        database.showTables();
+        expectKeyword("TABLES");
+        statement = ShowTablesStatement{};
     }
     else
-    {
-        cout << "Invalid Query\n";
-    }
+        fail("a command");
+
+    acceptSymbol(";");
+
+    // Anything left over is a mistake. Ignoring it would give wrong results.
+    if(current().type != TokenType::End)
+        fail("end of query");
+
+    return statement;
 }
 
-
-void Parser::parseCreate(const string& query)
+// CREATE TABLE name ( column [PRIMARY KEY], ... )
+CreateStatement Parser::parseCreate()
 {
-    // Find '(' and ')'
-    size_t left = query.find('(');
-    size_t right = query.find(')');
+    CreateStatement statement;
 
-    if(left == string::npos || right == string::npos)
+    expectKeyword("TABLE");
+    statement.table = expectName();
+    expectSymbol("(");
+
+    do
     {
-        cout << "Invalid CREATE syntax\n";
-        return;
+        statement.columns.push_back(expectName());
+
+        if(acceptKeyword("PRIMARY"))
+        {
+            expectKeyword("KEY");
+
+            if(statement.primaryKey)
+                throw runtime_error("A table can have only one primary key");
+
+            statement.primaryKey = statement.columns.size() - 1;
+        }
     }
+    while(acceptSymbol(","));
 
-    // Extract table name
-    const string keyword = "CREATE TABLE ";
-    string temp = query.substr(keyword.size(),left - keyword.size());
-
-    temp = Utils::trim(temp);
-
-    // Extract columns
-    string cols = query.substr(left + 1, right - left - 1);
-
-    vector<string> columns;
-
-    stringstream ss(cols);
-
-    string column;
-
-    while(getline(ss, column, ','))
-    {
-        column = Utils::trim(column);
-        columns.push_back(column);
-    }
-
-    database.createTable(temp, columns);
+    expectSymbol(")");
+    return statement;
 }
 
-
-void Parser::parseInsert(const string& query)
+// INSERT INTO name VALUES ( value, ... )
+InsertStatement Parser::parseInsert()
 {
-    size_t valuesPos = query.find("VALUES");
+    InsertStatement statement;
 
-    if(valuesPos == string::npos)
-    {
-        cout << "Invalid INSERT syntax\n";
-        return;
-    }
+    expectKeyword("INTO");
+    statement.table = expectName();
+    expectKeyword("VALUES");
+    expectSymbol("(");
 
-    // Extract table name
-    string tableName = query.substr(12, valuesPos - 12);
+    do
+        statement.values.push_back(expectValue());
+    while(acceptSymbol(","));
 
-    tableName = Utils::trim(tableName);
-
-    // Find '(' and ')'
-    size_t left = query.find('(', valuesPos);
-    size_t right = query.find(')', valuesPos);
-
-    if(left == string::npos || right == string::npos)
-    {
-        cout << "Invalid INSERT syntax\n";
-        return;
-    }
-
-    // Extract values
-    string temp = query.substr(left + 1, right - left - 1);
-
-    vector<string> values;
-
-    stringstream ss(temp);
-
-    string value;
-
-    while(getline(ss, value, ','))
-    {
-        value = Utils::trim(value);
-        values.push_back(value);
-    }
-
-    Table* table = database.getTable(tableName);
-
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
-
-    table->insertRow(values);
+    expectSymbol(")");
+    return statement;
 }
 
-
-void Parser::parseSelect(const string& query)
+// SELECT * | column, ... FROM name
+//     [WHERE conditions] [ORDER BY column [ASC | DESC]] [LIMIT n]
+SelectStatement Parser::parseSelect()
 {
-    size_t fromPos = query.find("FROM");
+    SelectStatement statement;
 
-    if(fromPos == string::npos)
+    if(!acceptSymbol("*"))
     {
-        cout << "Invalid SELECT syntax\n";
-        return;
+        do
+            statement.columns.push_back(expectName());
+        while(acceptSymbol(","));
     }
 
-    size_t wherePos = query.find("WHERE");
-    size_t orderPos = query.find("ORDER BY");
-    size_t limitPos = query.find("LIMIT");
+    expectKeyword("FROM");
+    statement.table = expectName();
 
-    // ----------------------------
-    // SELECT * FROM table;
-    // ----------------------------
-    if(wherePos == string::npos &&
-       orderPos == string::npos &&
-       limitPos == string::npos)
+    if(acceptKeyword("WHERE"))
+        statement.where = parseWhere();
+
+    if(acceptKeyword("ORDER"))
     {
-        string tableName = query.substr(fromPos + 4);
+        expectKeyword("BY");
 
-        if(!tableName.empty() && tableName.back() == ';')
-            tableName.pop_back();
+        OrderBy orderBy;
+        orderBy.column = expectName();
 
-        tableName = Utils::trim(tableName);
-
-        handleSelectNormal(tableName);
-        return;
-    }
-
-    // ----------------------------
-    // SELECT * FROM table WHERE ...
-    // ----------------------------
-    if(wherePos != string::npos)
-    {
-        string tableName =
-            Utils::trim(query.substr(fromPos + 4,
-                                     wherePos - fromPos - 4));
-
-        string wherePart =
-            query.substr(wherePos + 5);
-
-        if(!wherePart.empty() && wherePart.back() == ';')
-            wherePart.pop_back();
-
-        wherePart = Utils::trim(wherePart);
-
-        handleSelectWhere(tableName, wherePart);
-        return;
-    }
-
-    // ----------------------------
-    // SELECT * FROM table LIMIT n;
-    // ----------------------------
-    if(orderPos == string::npos &&
-       limitPos != string::npos)
-    {
-        string tableName =
-            Utils::trim(query.substr(fromPos + 4,
-                                     limitPos - fromPos - 4));
-
-        string temp =
-            query.substr(limitPos + 5);
-
-        if(!temp.empty() && temp.back() == ';')
-            temp.pop_back();
-
-        int limit = stoi(Utils::trim(temp));
-
-        handleSelectLimit(tableName, limit);
-        return;
-    }
-
-    // ----------------------------
-    // SELECT * FROM table ORDER BY ...
-    // ----------------------------
-    if(orderPos != string::npos)
-    {
-        string tableName =
-            Utils::trim(query.substr(fromPos + 4,
-                                     orderPos - fromPos - 4));
-
-        string orderPart;
-
-        if(limitPos == string::npos)
-            orderPart = query.substr(orderPos + 8);
+        if(acceptKeyword("DESC"))
+            orderBy.ascending = false;
         else
-            orderPart = query.substr(orderPos + 8,
-                                     limitPos - orderPos - 8);
+            acceptKeyword("ASC");
 
-        if(!orderPart.empty() && orderPart.back() == ';')
-            orderPart.pop_back();
-
-        orderPart = Utils::trim(orderPart);
-
-        bool ascending = true;
-
-        size_t descPos = orderPart.find("DESC");
-
-        if(descPos != string::npos)
-        {
-            ascending = false;
-            orderPart = Utils::trim(orderPart.substr(0, descPos));
-        }
-
-        if(limitPos == string::npos)
-        {
-            handleSelectOrderBy(
-                tableName,
-                orderPart,
-                ascending
-            );
-        }
-        else
-        {
-            string temp =
-                query.substr(limitPos + 5);
-
-            if(!temp.empty() && temp.back() == ';')
-                temp.pop_back();
-
-            int limit = stoi(Utils::trim(temp));
-
-            handleSelectOrderByLimit(
-                tableName,
-                orderPart,
-                ascending,
-                limit
-            );
-        }
-
-        return;
+        statement.orderBy = orderBy;
     }
+
+    if(acceptKeyword("LIMIT"))
+    {
+        const string text = current().text;
+        const bool wholeNumber = current().type == TokenType::Number &&
+                                 text.find_first_not_of("0123456789") == string::npos;
+
+        // 18 digits always fit in 64 bits
+        if(!wholeNumber || text.size() > 18)
+            fail("a whole number after LIMIT");
+
+        statement.limit = stoull(text);
+        position++;
+    }
+
+    return statement;
 }
 
-
-
-void Parser::parseUpdate(const string& query)
+// UPDATE name SET column = value WHERE conditions
+UpdateStatement Parser::parseUpdate()
 {
-    size_t setPos = query.find("SET");
-    size_t wherePos = query.find("WHERE");
-    
-    if(setPos == string::npos || wherePos == string::npos)
-    {
-        cout << "Invalid UPDATE syntax\n";
-        return;
-    }
+    UpdateStatement statement;
 
-    // Extract table name
-    string tableName = query.substr(7, setPos - 7);
-    
-    tableName = Utils::trim(tableName);
-    // Extract SET part
-    string setPart = query.substr(setPos + 3, wherePos - setPos - 3);
-    
-    setPart = Utils::trim(setPart);
-
-        // Extract WHERE part
-        string wherePart = query.substr(wherePos + 5);
-
-        if(!wherePart.empty() && wherePart.back() == ';')
-        wherePart.pop_back();
-        
-    wherePart = Utils::trim(wherePart);
-        
-    // Parse SET
-    size_t eq1 = setPart.find('=');
-
-    if(eq1 == string::npos)
-    {
-        cout << "Invalid SET clause\n";
-        return;
-    }
-
-    string updateColumn = setPart.substr(0, eq1);
-    string newValue = setPart.substr(eq1 + 1);
-
-    updateColumn = Utils::trim(updateColumn);
-    newValue = Utils::trim(newValue);
-    // Parse WHERE
-    size_t eq2 = wherePart.find('=');
-    
-    if(eq2 == string::npos)
-    {
-        cout << "Invalid WHERE clause\n";
-        return;
-    }
-
-    string whereColumn = wherePart.substr(0, eq2);
-    string whereValue = wherePart.substr(eq2 + 1);
-
-    whereColumn = Utils::trim(whereColumn);
-    whereValue = Utils::trim(whereValue);
-    
-    Table* table = database.getTable(tableName);
-    
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
-    
-    table->updateWhere(
-        whereColumn,
-        whereValue,
-        updateColumn,
-        newValue
-    );
-}
-void Parser::parseDelete(const string& query)
-{
-    size_t fromPos = query.find("FROM");
-    size_t wherePos = query.find("WHERE");
-
-    if(fromPos == string::npos || wherePos == string::npos)
-    {
-        cout << "Invalid DELETE syntax\n";
-        return;
-    }
-
-    string tableName =
-        query.substr(fromPos + 4,
-                     wherePos - fromPos - 4);
-
-    tableName = Utils::trim(tableName);
-
-    string wherePart =
-        query.substr(wherePos + 5);
-
-    if(!wherePart.empty() && wherePart.back() == ';')
-        wherePart.pop_back();
-
-    wherePart = Utils::trim(wherePart);
-
-    size_t eq = wherePart.find('=');
-
-    if(eq == string::npos)
-    {
-        cout << "Invalid WHERE clause\n";
-        return;
-    }
-
-    string column =
-        wherePart.substr(0, eq);
-
-    string value =
-        wherePart.substr(eq + 1);
-
-    column = Utils::trim(column);
-    value = Utils::trim(value);
-
-    Table* table = database.getTable(tableName);
-
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
-
-    table->deleteWhere(column, value);
+    statement.table = expectName();
+    expectKeyword("SET");
+    statement.column = expectName();
+    expectSymbol("=");
+    statement.value = expectValue();
+    expectKeyword("WHERE");
+    statement.where = parseWhere();
+    return statement;
 }
 
-void Parser::handleSelectNormal(const string& tableName)
+// DELETE FROM name WHERE conditions
+DeleteStatement Parser::parseDelete()
 {
-    Table* table = database.getTable(tableName);
+    DeleteStatement statement;
 
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
-
-    table->printTable();
+    expectKeyword("FROM");
+    statement.table = expectName();
+    expectKeyword("WHERE");
+    statement.where = parseWhere();
+    return statement;
 }
 
-void Parser::handleSelectWhere(const string& tableName,
-                               const string& wherePart)
+// condition [AND condition] ...
+vector<Condition> Parser::parseWhere()
 {
-    size_t eq = wherePart.find('=');
+    vector<Condition> conditions;
 
-    if(eq == string::npos)
-    {
-        cout << "Invalid WHERE clause\n";
-        return;
-    }
+    do
+        conditions.push_back(parseCondition());
+    while(acceptKeyword("AND"));
 
-    string column = Utils::trim(wherePart.substr(0, eq));
-    string value = Utils::trim(wherePart.substr(eq + 1));
-
-    Table* table = database.getTable(tableName);
-
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
-
-    table->selectWhere(column, value);
+    return conditions;
 }
 
-void Parser::handleSelectLimit(const string& tableName,
-                               int limit)
+// column (= | != | < | <= | > | >=) value
+Condition Parser::parseCondition()
 {
-    Table* table = database.getTable(tableName);
+    Condition condition;
+    condition.column = expectName();
 
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
+    if(acceptSymbol("="))
+        condition.op = CompareOp::Equal;
+    else if(acceptSymbol("!="))
+        condition.op = CompareOp::NotEqual;
+    else if(acceptSymbol("<"))
+        condition.op = CompareOp::Less;
+    else if(acceptSymbol("<="))
+        condition.op = CompareOp::LessEqual;
+    else if(acceptSymbol(">"))
+        condition.op = CompareOp::Greater;
+    else if(acceptSymbol(">="))
+        condition.op = CompareOp::GreaterEqual;
+    else
+        fail("a comparison such as =");
 
-    table->limitRows(limit);
-}
-void Parser::handleSelectOrderBy(const string& tableName,
-                                 const string& orderPart,
-                                 bool ascending)
-{
-    Table* table = database.getTable(tableName);
-
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
-
-    table->orderBy(orderPart, ascending);
+    condition.value = expectValue();
+    return condition;
 }
 
-void Parser::handleSelectOrderByLimit(const string& tableName,
-                                      const string& orderPart,
-                                      bool ascending,
-                                      int limit)
+const Token& Parser::current() const
 {
-    Table* table = database.getTable(tableName);
+    return tokens[position];
+}
 
-    if(table == nullptr)
-    {
-        cout << "Table not found\n";
-        return;
-    }
+bool Parser::acceptKeyword(const string& keyword)
+{
+    if(current().type != TokenType::Word || Utils::toUpper(current().text) != keyword)
+        return false;
 
-    table->orderByLimit(orderPart, ascending, limit);
+    position++;
+    return true;
+}
+
+bool Parser::acceptSymbol(const string& symbol)
+{
+    if(current().type != TokenType::Symbol || current().text != symbol)
+        return false;
+
+    position++;
+    return true;
+}
+
+void Parser::expectKeyword(const string& keyword)
+{
+    if(!acceptKeyword(keyword))
+        fail(keyword);
+}
+
+void Parser::expectSymbol(const string& symbol)
+{
+    if(!acceptSymbol(symbol))
+        fail("'" + symbol + "'");
+}
+
+string Parser::expectName()
+{
+    if(current().type != TokenType::Word)
+        fail("a name");
+
+    return tokens[position++].text;
+}
+
+string Parser::expectValue()
+{
+    if(current().type == TokenType::Symbol || current().type == TokenType::End)
+        fail("a value");
+
+    return tokens[position++].text;
+}
+
+void Parser::fail(const string& expected) const
+{
+    throw runtime_error("Expected " + expected + " but found '" + current().text + "'");
 }
