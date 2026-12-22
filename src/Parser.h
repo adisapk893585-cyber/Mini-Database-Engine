@@ -1,45 +1,46 @@
 #ifndef PARSER_H
 #define PARSER_H
 
-#include <iostream>
 #include <string>
-#include <sstream>
-#include "Database.h"
+#include <vector>
 
-using namespace std;
+#include "Lexer.h"
+#include "Statement.h"
 
+// Recursive descent parser: one function per grammar rule.
+// It only understands syntax. It never touches a table.
 class Parser
 {
-private:
-
-    Database database;
-    void handleSelectNormal(const string& tableName);
-
-    void handleSelectWhere(const string& tableName,const string& wherePart);
-
-    void handleSelectOrderBy(const string& tableName,const string& orderPart,bool ascending);
-
-    void handleSelectOrderByLimit(const string& tableName,const string& orderPart,bool ascending,int limit);
-
-    void handleSelectLimit(const string& tableName,int limit);
-
 public:
+    explicit Parser(const std::string& query);
 
-    void run();
+    // Throws std::runtime_error if the query is not valid.
+    Statement parse();
 
 private:
+    std::vector<Token> tokens;
+    std::size_t position = 0;
 
-    void execute(const string& query);
+    CreateStatement parseCreate();
+    InsertStatement parseInsert();
+    SelectStatement parseSelect();
+    UpdateStatement parseUpdate();
+    DeleteStatement parseDelete();
+    std::vector<Condition> parseWhere();
+    Condition parseCondition();
 
-    void parseCreate(const string& query);
+    const Token& current() const;
 
-    void parseInsert(const string& query);
+    // accept: consume the token if it matches, and say whether it did.
+    // expect: consume the token, or throw.
+    bool acceptKeyword(const std::string& keyword);
+    bool acceptSymbol(const std::string& symbol);
+    void expectKeyword(const std::string& keyword);
+    void expectSymbol(const std::string& symbol);
+    std::string expectName();
+    std::string expectValue();
 
-    void parseSelect(const string& query);
-
-    void parseUpdate(const string& query);
-
-    void parseDelete(const string& query);
+    [[noreturn]] void fail(const std::string& expected) const;
 };
 
 #endif

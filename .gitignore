@@ -1,3 +1,9 @@
 *.exe
 *.out
+*.db
+*.db.tmp
 .vscode/
+MiniDB
+run_tests
+run_bench
+STUDY_GUIDE.md

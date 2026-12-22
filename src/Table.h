@@ -1,53 +1,59 @@
 #ifndef TABLE_H
 #define TABLE_H
 
-#include <iostream>
-#include <vector>
+#include <cstddef>
+#include <optional>
+#include <ostream>
 #include <string>
+#include <vector>
 
-using namespace std;
+#include "BPlusTree.h"
+#include "Statement.h"
 
+// Errors are reported by throwing std::runtime_error, before any change.
 class Table
 {
-private:
-
-    string tableName;
-    vector<string> columns;
-    vector<vector<string>> rows;
-
 public:
+    explicit Table(const CreateStatement& definition);
 
-    Table();
+    void insertRow(const std::vector<std::string>& values);
+    void select(const SelectStatement& query, std::ostream& out) const;
 
-    Table(const string& name,const vector<string>& cols);
+    // Both return how many rows changed.
+    std::size_t updateWhere(const std::vector<Condition>& where, const std::string& column,
+                            const std::string& value);
+    std::size_t deleteWhere(const std::vector<Condition>& where);
 
-    string getName() const;
+    // Appends queries that would rebuild this table.
+    void dump(std::vector<std::string>& queries) const;
 
-    void insertRow(const vector<string>& values);
+private:
+    using Row = std::vector<std::string>;
 
-    void printTable() const;
+    // How to reach the rows a WHERE clause needs.
+    struct Plan
+    {
+        bool useIndex = false;
+        std::optional<std::string> low;      // inclusive bounds on the key
+        std::optional<std::string> high;
+    };
 
-    bool hasColumn(const string& col) const;
+    CreateStatement definition;
 
-    int getColumnIndex(const string& col) const;
+    // A row keeps its position for life, so the index can point at it.
+    // A deleted row becomes empty until compact() removes the gaps.
+    std::vector<Row> rows;
+    std::size_t deletedRows = 0;
+    BPlusTree<> index;      // used only when there is a primary key
 
-    void selectWhere(const string& column,const string& value) const;
+    std::size_t columnIndex(const std::string& name) const;
+    Plan makePlan(const std::vector<Condition>& where) const;
+    std::string describe(const Plan& plan) const;
 
-    void updateWhere(const string& whereColumn,
-                     const string& whereValue,
-                     const string& updateColumn,
-                     const string& newValue);
-
-    void deleteWhere(const string& column,const string& value);
-
-    void orderBy(const string& column, bool ascending = true) const;
-
-    void limitRows(int limit) const;
-
-    void orderByLimit(const string& column,bool ascending,int limit) const;
-
+    // Positions of matching rows. Key order if the plan uses the index,
+    // insertion order otherwise.
+    std::vector<std::size_t> findRows(const std::vector<Condition>& where, const Plan& plan) const;
+    void compact();
 };
-
-
 
 #endif
