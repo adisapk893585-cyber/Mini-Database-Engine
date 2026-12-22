@@ -3,6 +3,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -330,6 +331,16 @@ void testStorage()
 
     check("full file", to_string(previous), to_string(states.size() - 1));
 
+    // A second program must be refused while the first has the file open
+    {
+        Database first(file.string());
+        bool locked = false;
+        try { Database second(file.string()); } catch(const runtime_error&) { locked = true; }
+        check("second opener", locked ? "refused" : "opened", "refused");
+        check("first still works", run(first, "INSERT INTO t VALUES(77,x)"), "1 row(s) inserted.|");
+    }
+    check("open after release", run(*make_unique<Database>(file.string()), "SELECT id FROM t WHERE id=77"), "id|77|");
+
     writeFile(file, "something else entirely");
     bool refused = false;
     try { Database db(file.string()); } catch(const runtime_error&) { refused = true; }
@@ -352,6 +363,7 @@ void testStorage()
     Database db(file.string());
     check("after compaction", run(db, all) == before ? "same" : "different", "same");
     filesystem::remove(file);
+    filesystem::remove(file.string() + ".lock");
 }
 
 int main()

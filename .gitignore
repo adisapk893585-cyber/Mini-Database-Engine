@@ -2,6 +2,7 @@
 *.out
 *.db
 *.db.tmp
+*.db.lock
 .vscode/
 MiniDB
 run_tests

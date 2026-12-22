@@ -81,7 +81,7 @@ Average time to find one row by key, including parsing. Measured on a 2.3 GHz Xe
 
 ## Limits
 
-- One user at a time; do not open the same file twice
+- One program at a time: opening a file that is already open is refused
 - All data must fit in memory
 - No `JOIN`, `OR`, aggregates, column types or multi-query transactions
 - Every saved change waits for the disk, so large imports are slow

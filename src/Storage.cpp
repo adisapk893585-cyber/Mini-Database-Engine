@@ -6,9 +6,13 @@
 #include <system_error>
 
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
+#include <share.h>
+#include <sys/stat.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -108,7 +112,43 @@ void flushFolder(const fs::path& file)
 
 }
 
-Storage::Storage(const fs::path& file, const function<void(const string&)>& replay) : path(file)
+Storage::Lock::Lock(const fs::path& file)
+{
+    const string name = file.string() + ".lock";
+
+#ifdef _WIN32
+    // Opening without sharing fails while another program has it open
+    if(_sopen_s(&handle, name.c_str(), _O_CREAT | _O_RDWR, _SH_DENYRW, _S_IREAD | _S_IWRITE) != 0)
+    {
+        if(errno == EACCES)
+            throw runtime_error(file.string() + " is already open in another program");
+
+        fail("create " + name);
+    }
+#else
+    handle = open(name.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+
+    if(handle < 0)
+        fail("create " + name);
+
+    if(flock(handle, LOCK_EX | LOCK_NB) != 0)
+    {
+        close(handle);
+        throw runtime_error(file.string() + " is already open in another program");
+    }
+#endif
+}
+
+Storage::Lock::~Lock()
+{
+#ifdef _WIN32
+    _close(handle);
+#else
+    close(handle);
+#endif
+}
+
+Storage::Storage(const fs::path& file, const function<void(const string&)>& replay) : lock(file), path(file)
 {
     if(!fs::exists(path))
     {

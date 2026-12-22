@@ -14,6 +14,11 @@
 //
 // File: a header line, then records of [length][checksum][query text].
 // Failures throw std::runtime_error or std::system_error.
+//
+// Only one program can have a database open: a second one would not see the
+// first one's changes, and the two together could write a log that no longer
+// replays. A small file beside the log, held open, keeps others out. The
+// operating system releases it even if the program crashes.
 class Storage
 {
 public:
@@ -38,6 +43,17 @@ private:
     };
     using File = std::unique_ptr<std::FILE, CloseFile>;
 
+    // First member, so it is taken before the log is touched and released last
+    struct Lock
+    {
+        explicit Lock(const std::filesystem::path& file);
+        ~Lock();
+        Lock(const Lock&) = delete;
+        Lock& operator=(const Lock&) = delete;
+        int handle;
+    };
+
+    Lock lock;
     std::filesystem::path path;
     File log;
     std::uintmax_t logBytes = 0;
